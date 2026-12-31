@@ -1,0 +1,59 @@
+name: Deploy Google Cloud Run Function
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "src/**"
+      - "!src/tests/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/deploy-cloud-run-functions.yml"
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Export runtime dependencies
+        run: uv export --format requirements-txt --no-dev --output-file requirements.txt
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_DEPLOY_SERVICE_ACCOUNT }}
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+
+      - name: Deploy function
+        uses: google-github-actions/deploy-cloud-functions@v3
+        with:
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+          name: receipt-parser
+          runtime: python312
+          region: ${{ vars.GCP_REGION }}
+          entry_point: main
+          source_dir: .
+          environment: GEN_2
+          service_account: ${{ secrets.GCP_RUNTIME_SERVICE_ACCOUNT }}
+          environment_variables: |-
+            ENV_NAME=prod
+            DOPPLER_CONFIG=prod
+            DOPPLER_PROJECT=parser
+          secrets: |-
+            PARSER_DOPPLER_PROD_TOKEN=projects/${{ vars.GCP_PROJECT_ID }}/secrets/parser-doppler-prod-token/versions/latest

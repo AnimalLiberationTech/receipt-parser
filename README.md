@@ -205,7 +205,62 @@ appwrite login
 appwrite deploy function
 ```
 
-### Option 3: Docker
+### Option 3: Google Cloud Run Functions
+
+The `src/adapters/google_cloud_functions.py` entry point exposes the same HTTP
+routes as the Appwrite adapter. Deployments run on Cloud Run Functions (2nd gen)
+and use PostgreSQL for receipt lookup and persistence. The link-shop and
+add-barcodes handlers continue to use the configured Cosmos DB connection.
+
+#### Required Google Cloud configuration
+
+1. Enable the Cloud Functions, Cloud Build, Cloud Run, Artifact Registry,
+   Eventarc, and Secret Manager APIs in the Google Cloud project.
+2. Create a runtime service account and grant it Secret Manager Secret Accessor
+   for `parser-doppler-prod-token`. Grant any additional database access needed
+   by the configured PostgreSQL/Cosmos DB hosts. The PostgreSQL adapter uses
+   the configured host and port directly; Cloud SQL requires a reachable
+   private/public IP route (typically via a Serverless VPC Access connector
+   when using private IP).
+3. Configure GitHub Actions Workload Identity Federation for this repository.
+   The deploy identity needs `roles/cloudfunctions.developer` and
+   `roles/serviceusage.serviceUsageConsumer`, plus
+   `roles/iam.serviceAccountUser` on the runtime service account. Configure the
+   Cloud Build service identity to build and upload function artifacts.
+4. Add repository configuration:
+   - Variable `GCP_PROJECT_ID`: Google Cloud project ID.
+   - Variable `GCP_REGION`: deployment region, for example `europe-west1`.
+   - Secret `GCP_WORKLOAD_IDENTITY_PROVIDER`: full Workload Identity Provider
+     resource name.
+   - Secret `GCP_DEPLOY_SERVICE_ACCOUNT`: email of the GitHub Actions deploy
+     service account.
+   - Secret `GCP_RUNTIME_SERVICE_ACCOUNT`: email of the function runtime
+     service account.
+5. Store the Doppler production token in Secret Manager as
+   `parser-doppler-prod-token`. The Doppler project/config must supply the
+   `PROD_POSTGRES_*`, `PROD_COSMOS_DB_*`, and `OXYLABS_API_*` settings used by
+   the application.
+6. Configure invocation IAM for the callers that need the API. The function is
+   private by default; grant `roles/run.invoker` to the required caller
+   identities, or explicitly grant public invocation only if the API should be
+   unauthenticated.
+7. Ensure the PostgreSQL schema is migrated before directing traffic to the new
+   function:
+   `uv run python db_migration.py --env prod --db postgres --action up`.
+
+#### Migrating from Appwrite
+
+Keep the Appwrite adapter and existing Appwrite function available while
+configuring and validating the Cloud Run Function. Confirm the production
+PostgreSQL and Cosmos DB data/configuration is available to its runtime service
+account, then deploy using the **Deploy Google Cloud Run Function** workflow and
+test `/health`, `/parse-from-url`, `/link-shop`, `/add-barcodes`, and `/shops`
+against the new endpoint. Update API clients and DNS/routing to use the Cloud
+Run URL after verifying behavior and data access; retain the Appwrite function
+until the cutover is confirmed. The Appwrite GitHub Actions deployment workflow
+is disabled, so subsequent Appwrite deployments must be performed manually.
+
+### Option 4: Docker
 
 ```bash
 # Build and run
